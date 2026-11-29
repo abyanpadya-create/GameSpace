@@ -9,10 +9,8 @@ import kotlin.math.roundToInt
 
 data class AppInfo(val pkg: String, val label: String, val icon: Drawable, val isGame: Boolean)
 
-private val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-
 fun launcherPackages(c: Context): List<String> =
-    c.packageManager.queryIntentActivities(launcherIntent, 0)
+    c.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
         .map { it.activityInfo.packageName }
         .distinct()
         .filter { it != c.packageName }
