@@ -1,14 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Ikon orisinal: sudut merah + tombol main -->
+<!-- Logo orisinal: stik game putih dengan tombol merah dan petir. Konten di dalam zona aman 66dp. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#E53935"
-        android:pathData="M78,30 L78,56 L52,30 Z" />
+    <!-- badan stik -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M44,40 L70,54 L44,68 Z" />
+        android:pathData="M38,38 L70,38 C77,38 80,42 81,48 L84,64 C85,71 79,75 74,71 L67,65 L41,65 L34,71 C29,75 23,71 24,64 L27,48 C28,42 31,38 38,38 Z" />
+    <!-- d-pad -->
+    <path
+        android:fillColor="#E01010"
+        android:pathData="M37,45 L41,45 L41,49 L45,49 L45,53 L41,53 L41,57 L37,57 L37,53 L33,53 L33,49 L37,49 Z" />
+    <!-- tombol aksi -->
+    <path
+        android:fillColor="#E01010"
+        android:pathData="M68,46 m-2.5,0 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 M73,51 m-2.5,0 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 M63,51 m-2.5,0 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 M68,56 m-2.5,0 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0" />
+    <!-- petir di tengah -->
+    <path
+        android:fillColor="#E01010"
+        android:pathData="M56,42 L49,53 L54,53 L51,62 L59,50 L54,50 Z" />
 </vector>

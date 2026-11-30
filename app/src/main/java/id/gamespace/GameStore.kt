@@ -4,8 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.drawable.Drawable
-import java.util.Locale
-import kotlin.math.roundToInt
 
 data class AppInfo(val pkg: String, val label: String, val icon: Drawable, val isGame: Boolean)
 
@@ -38,10 +36,3 @@ object Prefs {
     fun overlay(c: Context) = p(c).getBoolean("overlay", true)
     fun setOverlay(c: Context, on: Boolean) = p(c).edit().putBoolean("overlay", on).apply()
 }
-
-fun formatStats(usedBytes: Long, totalBytes: Long, tempTenthsC: Int, batteryPct: Int, hz: Float): String =
-    String.format(
-        Locale.US,
-        "RAM     %.1f / %.1f GB\nSuhu    %.1f°C\nBaterai %d%%\nLayar   %d Hz",
-        usedBytes / 1e9, totalBytes / 1e9, tempTenthsC / 10f, batteryPct, hz.roundToInt()
-    )
