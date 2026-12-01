@@ -28,6 +28,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -89,6 +90,14 @@ class OverlayService : Service(), SavedStateRegistryOwner, PanelActions {
         }
     }
 
+    // FPS lewat Shizuku, tiap 1 detik.
+    private val fpsLoop = object : Runnable {
+        override fun run() {
+            Thread { val f = Fps.read(); handler.post { ui.fps = f } }.start()
+            handler.postDelayed(this, 1000)
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -103,6 +112,7 @@ class OverlayService : Service(), SavedStateRegistryOwner, PanelActions {
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         listenCalls()
         handler.post(thermalGuard)
+        handler.post(fpsLoop)
         running.value = true
     }
 
@@ -183,7 +193,7 @@ class OverlayService : Service(), SavedStateRegistryOwner, PanelActions {
             crossView = null
         } else {
             val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            crossView = window(params(WRAP, WRAP, flags, Gravity.CENTER)) { Crosshair() }
+            crossView = window(params(WRAP, WRAP, flags, Gravity.CENTER)) { Crosshair(Color(Prefs.crossColor(this@OverlayService)), Prefs.crossShape(this@OverlayService)) }
         }
         ui.crosshair = crossView != null
     }
@@ -276,6 +286,7 @@ class OverlayService : Service(), SavedStateRegistryOwner, PanelActions {
                 null
             }
             ui.recording = recorder != null
+            if (recorder?.hasAudio == false) toast("Rekaman tanpa suara: izinkan Mikrofon di Setelan")
         } else {
             ui.hidden = true
             // Tunggu dialog izin hilang dari layar dulu.
@@ -377,7 +388,12 @@ class OverlayService : Service(), SavedStateRegistryOwner, PanelActions {
         var type = 0
         if (Build.VERSION.SDK_INT >= 34) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         if (projection && Build.VERSION.SDK_INT >= 29) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-        ServiceCompat.startForeground(this, 1, n, type)
+        val mic = projection && Build.VERSION.SDK_INT >= 30 && hasPermission(Manifest.permission.RECORD_AUDIO)
+        try {
+            ServiceCompat.startForeground(this, 1, n, if (mic) type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else type)
+        } catch (e: SecurityException) {
+            ServiceCompat.startForeground(this, 1, n, type) // jenis mikrofon ditolak sistem: tetap rekam video
+        }
     }
 
     companion object {

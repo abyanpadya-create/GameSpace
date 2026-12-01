@@ -340,6 +340,8 @@ private fun SummaryCard(label: String, value: String, modifier: Modifier) {
 
 private val phonePerms = arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS)
 
+private fun hasMic(c: Context) = c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
 private fun hasPhone(c: Context) = phonePerms.all { c.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
 @Composable
@@ -355,6 +357,11 @@ fun SettingsTab(apps: List<AppInfo>?) {
     var whitelist by remember { mutableStateOf(Prefs.whitelist(ctx)) }
     var picking by rememberSaveable { mutableStateOf(false) }
     val askPhone = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { phone = hasPhone(ctx) }
+    var mic by remember { mutableStateOf(hasMic(ctx)) }
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { mic = hasMic(ctx) }
+    var shizuku by remember { mutableStateOf(Fps.granted()) }
+    var crossColor by remember { mutableStateOf(Prefs.crossColor(ctx)) }
+    var crossShape by remember { mutableStateOf(Prefs.crossShape(ctx)) }
 
     LifecycleResumeEffect(Unit) {
         canDraw = Settings.canDrawOverlays(ctx)
@@ -362,6 +369,8 @@ fun SettingsTab(apps: List<AppInfo>?) {
         canWrite = Settings.System.canWrite(ctx)
         usage = Stats.hasUsageAccess(ctx)
         phone = hasPhone(ctx)
+        mic = hasMic(ctx)
+        shizuku = Fps.granted()
         onPauseOrDispose { }
     }
 
@@ -412,6 +421,51 @@ fun SettingsTab(apps: List<AppInfo>?) {
             }
             RowDivider()
             PermissionRow("Telepon", "Angkat atau tolak panggilan dari panel", phone) { askPhone.launch(phonePerms) }
+            RowDivider()
+            PermissionRow("Mikrofon", "Supaya rekaman layar ada suaranya", mic) { askMic.launch(Manifest.permission.RECORD_AUDIO) }
+            RowDivider()
+            PermissionRow("Shizuku", "Untuk menampilkan FPS. Buka app Shizuku dan jalankan dulu", shizuku) {
+                if (Fps.installed()) Fps.request() else toast(ctx, "Shizuku belum berjalan. Pasang & jalankan app Shizuku dulu")
+            }
+        }
+
+        SettingsGroup("Crosshair") {
+            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(72.dp).background(Color(0xFF303030), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                    Crosshair(Color(crossColor), crossShape)
+                }
+                Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CROSS_COLORS.forEach { col ->
+                            Box(
+                                Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(col))
+                                    .border(if (col == crossColor) 3.dp else 1.dp, if (col == crossColor) Color.White else Muted, CircleShape)
+                                    .clickable(onClickLabel = "Pilih warna") { crossColor = col; Prefs.setCross(ctx, crossColor, crossShape) }
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CROSS_SHAPES.forEachIndexed { i, name ->
+                            Box(
+                                Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (i == crossShape) Red.copy(alpha = 0.35f) else Color(0xFF202020))
+                                    .border(1.dp, if (i == crossShape) Red else Color.Transparent, RoundedCornerShape(10.dp))
+                                    .clickable(onClickLabel = name) { crossShape = i; Prefs.setCross(ctx, crossColor, crossShape) },
+                                contentAlignment = Alignment.Center,
+                            ) { Crosshair(Color(crossColor), i, Modifier.size(30.dp)) }
+                        }
+                    }
+                }
+            }
+            Text(
+                "Nyalakan ulang crosshair di panel untuk melihat perubahan",
+                color = Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+            )
         }
 
         SettingsGroup("Game") {

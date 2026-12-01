@@ -73,4 +73,12 @@ object Prefs {
 
     fun thermalLimit(c: Context) = p(c).getInt("thermal", 42)
     fun setThermalLimit(c: Context, v: Int) = p(c).edit().putInt("thermal", v).apply()
+
+    fun crossColor(c: Context) = p(c).getInt("cross_color", CROSS_COLORS[0])
+    fun crossShape(c: Context) = p(c).getInt("cross_shape", 0)
+    fun setCross(c: Context, color: Int, shape: Int) = p(c).edit().putInt("cross_color", color).putInt("cross_shape", shape).apply()
 }
+
+/** Warna crosshair (ARGB): merah, hijau, cyan, kuning, putih, magenta. */
+val CROSS_COLORS = listOf(0xFFFF1744.toInt(), 0xFF00E676.toInt(), 0xFF00E5FF.toInt(), 0xFFFFEA00.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF40FF.toInt())
+val CROSS_SHAPES = listOf("Klasik", "Plus", "Titik", "Cincin", "Silang")

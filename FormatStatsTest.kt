@@ -55,3 +55,11 @@ class SessionsTest {
         assertEquals("1 j 30 m", formatDuration(90 * min))
     }
 }
+
+class FpsRateTest {
+    @Test fun rate() {
+        assertEquals(null, rate(-1, 0, 100, 1000))
+        assertEquals(60, rate(100, 1000, 160, 2000))
+        assertEquals(null, rate(200, 1000, 100, 2000))
+    }
+}

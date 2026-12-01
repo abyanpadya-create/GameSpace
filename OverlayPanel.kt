@@ -107,6 +107,7 @@ class PanelState {
     var crosshair by mutableStateOf(false)
     var browser by mutableStateOf(false)
     var hidden by mutableStateOf(false)
+    var fps by mutableStateOf<Int?>(null)
 }
 
 /** Aksi yang butuh WindowManager atau izin service. Diimplementasikan OverlayService. */
@@ -168,6 +169,12 @@ private fun Bubble(s: PanelState, act: PanelActions) {
         contentAlignment = Alignment.Center,
     ) {
         Image(painterResource(R.drawable.ic_fg), contentDescription = "Panel game", modifier = Modifier.fillMaxSize())
+        s.fps?.let {
+            Text(
+                "$it", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.BottomCenter).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(50)).padding(horizontal = 5.dp),
+            )
+        }
         if (s.recording) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(12.dp).background(Color.Red, CircleShape).border(2.dp, Color.White, CircleShape))
     }
 }
@@ -273,7 +280,7 @@ private fun GamePanel(s: PanelState, act: PanelActions) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val wide = maxWidth >= 600.dp
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Hud(snap, ping) { act.expand(false) }
+            Hud(snap, ping, s.fps) { act.expand(false) }
             if (volume) VolumePanel()
             Box(
                 Modifier
@@ -308,12 +315,13 @@ private fun GamePanel(s: PanelState, act: PanelActions) {
 }
 
 @Composable
-private fun Hud(snap: Snapshot?, ping: Int?, onCollapse: () -> Unit) {
+private fun Hud(snap: Snapshot?, ping: Int?, fps: Int?, onCollapse: () -> Unit) {
     Row(
         Modifier.glowCard(RoundedCornerShape(50), glow = 10.dp).padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        HudItem("FPS", fps?.toString() ?: "—")
         HudItem("CPU", snap?.cpu?.let { "$it%" } ?: "—")
         HudItem("GPU", snap?.gpu?.let { "$it%" } ?: "—")
         HudItem("RAM", snap?.let { "${it.ramPct}%" } ?: "—")
@@ -449,18 +457,32 @@ private fun VolumePanel() {
 
 /** Titik bidik di tengah layar. Jendelanya tidak menerima sentuhan. */
 @Composable
-fun Crosshair() {
-    Canvas(Modifier.size(56.dp)) {
+fun Crosshair(color: Color, shape: Int, modifier: Modifier = Modifier.size(56.dp)) {
+    Canvas(modifier) {
         val c = center
         val r = size.minDimension / 2 - 4.dp.toPx()
         val w = 2.dp.toPx()
         val gap = 6.dp.toPx()
-        drawCircle(Red, r, c, style = Stroke(w))
-        drawLine(Red, Offset(c.x, 0f), Offset(c.x, c.y - gap), w)
-        drawLine(Red, Offset(c.x, c.y + gap), Offset(c.x, size.height), w)
-        drawLine(Red, Offset(0f, c.y), Offset(c.x - gap, c.y), w)
-        drawLine(Red, Offset(c.x + gap, c.y), Offset(size.width, c.y), w)
-        drawCircle(Red, 2.dp.toPx(), c)
+        val dot = 2.5.dp.toPx()
+        fun cross(len: Float) {
+            drawLine(color, Offset(c.x, c.y - len), Offset(c.x, c.y - gap), w)
+            drawLine(color, Offset(c.x, c.y + gap), Offset(c.x, c.y + len), w)
+            drawLine(color, Offset(c.x - len, c.y), Offset(c.x - gap, c.y), w)
+            drawLine(color, Offset(c.x + gap, c.y), Offset(c.x + len, c.y), w)
+        }
+        when (shape) {
+            1 -> cross(r)
+            2 -> drawCircle(color, dot * 1.6f, c)
+            3 -> { drawCircle(color, r * 0.6f, c, style = Stroke(w)); drawCircle(color, dot, c) }
+            4 -> {
+                val d = r * 0.7f
+                val g = gap * 0.7f
+                listOf(-1f to -1f, 1f to -1f, -1f to 1f, 1f to 1f).forEach { (x, y) ->
+                    drawLine(color, Offset(c.x + x * g, c.y + y * g), Offset(c.x + x * d, c.y + y * d), w)
+                }
+            }
+            else -> { drawCircle(color, r, c, style = Stroke(w)); cross(size.minDimension / 2); drawCircle(color, dot, c) }
+        }
     }
 }
 

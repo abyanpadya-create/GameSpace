@@ -1,13 +1,24 @@
 package id.gamespace
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
 import android.media.ImageReader
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -25,6 +36,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -91,13 +103,24 @@ private fun publish(c: Context, uri: Uri?) {
     }
 }
 
-// shortcut: video saja tanpa suara game; suara internal butuh AudioRecord + MediaCodec + MediaMuxer manual.
+/** Rekam layar + suara. Android 10+: suara internal game. Android 8-9: suara mikrofon. Tanpa izin mikrofon: video saja. */
 class ScreenRecorder(private val c: Context, private val mp: MediaProjection) {
-    @Suppress("DEPRECATION")
-    private val recorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(c) else MediaRecorder()
+    private val video = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+    private var audio: MediaCodec? = null
+    private var mic: AudioRecord? = null
     private var display: VirtualDisplay? = null
+    private var muxer: MediaMuxer? = null
     private var uri: Uri? = null
     private var pfd: ParcelFileDescriptor? = null
+    private val threads = mutableListOf<Thread>()
+    @Volatile private var running = false
+    private val lock = Any()
+    private var videoTrack = -1
+    private var audioTrack = -1
+    private var muxing = false
+    private var gotKey = false
+
+    val hasAudio get() = audio != null
 
     fun start() {
         val (sw, sh, dpi) = screenSize(c)
@@ -105,29 +128,154 @@ class ScreenRecorder(private val c: Context, private val mp: MediaProjection) {
         val (u, fd) = newMedia(c, video = true)
         uri = u
         pfd = fd
-        recorder.apply {
-            setVideoSource(MediaRecorder.VideoSource.SURFACE)
-            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-            setVideoSize(w, h)
-            setVideoFrameRate(30)
-            setVideoEncodingBitRate(8_000_000)
-            setOutputFile(fd.fileDescriptor)
-            prepare()
-        }
+        muxer = MediaMuxer(fd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+
+        video.configure(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_BIT_RATE, 8_000_000)
+            setInteger(MediaFormat.KEY_FRAME_RATE, 60)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+        }, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         display = mp.createVirtualDisplay(
-            "rekam", w, h, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, recorder.surface, null, null
+            "rekam", w, h, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, video.createInputSurface(), null, null
         )
-        recorder.start()
+        mic = openAudio()
+        audio = mic?.let {
+            MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
+                configure(MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, RATE, 2).apply {
+                    setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                    setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
+                    setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, BUF)
+                }, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            }
+        }
+
+        running = true
+        video.start()
+        threads += Thread { while (running) drain(video, true, 10_000) ; drainToEnd(video, true) }
+        audio?.let { enc ->
+            enc.start()
+            mic!!.startRecording()
+            threads += Thread { audioLoop(enc, mic!!) }
+        }
+        threads.forEach { it.start() }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun openAudio(): AudioRecord? {
+        if (c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return null
+        val fmt = AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(RATE)
+            .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+            .build()
+        return try {
+            val b = AudioRecord.Builder().setAudioFormat(fmt).setBufferSizeInBytes(BUF * 2)
+            if (Build.VERSION.SDK_INT >= 29) {
+                b.setAudioPlaybackCaptureConfig(
+                    AudioPlaybackCaptureConfiguration.Builder(mp)
+                        .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                        .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                        .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                        .build()
+                )
+            } else {
+                b.setAudioSource(MediaRecorder.AudioSource.MIC)
+            }
+            b.build().takeIf { it.state == AudioRecord.STATE_INITIALIZED }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun audioLoop(enc: MediaCodec, rec: AudioRecord) {
+        val buf = ByteArray(BUF)
+        while (running) {
+            val n = rec.read(buf, 0, buf.size)
+            if (n > 0) {
+                val i = enc.dequeueInputBuffer(10_000)
+                if (i >= 0) {
+                    val inBuf = enc.getInputBuffer(i)!!
+                    inBuf.clear()
+                    val len = minOf(n, inBuf.remaining())
+                    inBuf.put(buf, 0, len)
+                    enc.queueInputBuffer(i, 0, len, System.nanoTime() / 1000, 0)
+                }
+            }
+            drain(enc, false, 0)
+        }
+        val i = enc.dequeueInputBuffer(10_000)
+        if (i >= 0) enc.queueInputBuffer(i, 0, 0, System.nanoTime() / 1000, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+        drainToEnd(enc, false)
+    }
+
+    /** Keluarkan data hasil encoder. Return true jika ketemu akhir stream. */
+    private fun drain(codec: MediaCodec, isVideo: Boolean, timeoutUs: Long): Boolean {
+        val info = MediaCodec.BufferInfo()
+        while (true) {
+            val i = codec.dequeueOutputBuffer(info, timeoutUs)
+            when {
+                i == MediaCodec.INFO_TRY_AGAIN_LATER -> return false
+                i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> addTrack(codec.outputFormat, isVideo)
+                i >= 0 -> {
+                    write(codec.getOutputBuffer(i)!!, info, isVideo)
+                    codec.releaseOutputBuffer(i, false)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return true
+                }
+            }
+        }
+    }
+
+    private fun drainToEnd(codec: MediaCodec, isVideo: Boolean) {
+        val until = System.currentTimeMillis() + 2000
+        while (System.currentTimeMillis() < until && !drain(codec, isVideo, 10_000)) Unit
+    }
+
+    private fun addTrack(f: MediaFormat, isVideo: Boolean) {
+        synchronized(lock) {
+            val m = muxer ?: return
+            if (isVideo) videoTrack = m.addTrack(f) else audioTrack = m.addTrack(f)
+            if (videoTrack >= 0 && (audio == null || audioTrack >= 0)) {
+                m.start()
+                muxing = true
+                // Frame pertama di file harus keyframe.
+                video.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
+            }
+        }
+    }
+
+    private fun write(buf: ByteBuffer, info: MediaCodec.BufferInfo, isVideo: Boolean) {
+        synchronized(lock) {
+            if (!muxing || info.size == 0 || info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) return
+            if (isVideo && !gotKey) {
+                if (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME == 0) return
+                gotKey = true
+            }
+            if (!gotKey) return // suara mulai bareng video
+            buf.position(info.offset)
+            buf.limit(info.offset + info.size)
+            muxer!!.writeSampleData(if (isVideo) videoTrack else audioTrack, buf, info)
+        }
     }
 
     fun stop() {
-        runCatching { recorder.stop() }
-        recorder.release()
+        if (!running) return
+        running = false
+        runCatching { video.signalEndOfInputStream() }
+        threads.forEach { it.join(3000) }
+        runCatching { mic?.stop() }
+        mic?.release()
+        listOfNotNull(video, audio).forEach { runCatching { it.stop() }; it.release() }
         display?.release()
         mp.stop()
+        synchronized(lock) { if (muxing) runCatching { muxer?.stop() }; muxer?.release(); muxer = null }
         pfd?.close()
         publish(c, uri)
+    }
+
+    private companion object {
+        const val RATE = 44_100
+        const val BUF = 8192
     }
 }
 
